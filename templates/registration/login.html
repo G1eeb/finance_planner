@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Вход — Finance Planner{% endblock %}
+{% block content %}
+<h1>Вход</h1>
+<form method="post" class="col-md-6">
+    {% csrf_token %}
+    {% include "includes/form_fields.html" %}
+    <input type="hidden" name="next" value="{{ next }}">
+    <button class="btn btn-primary" type="submit">Войти</button>
+</form>
+{% endblock %}

@@ -1,5 +1,6 @@
 """Django-модели приложения expenses."""
 
+from django.conf import settings
 from django.db import models
 
 from categories.models import Category
@@ -38,6 +39,16 @@ class Expense(models.Model):
     )
     note = models.TextField("Комментарий", blank=True, max_length=500)
     receipt = models.ImageField("Изображение чека", upload_to="expenses/receipts/", blank=True)
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, editable=False, related_name="owned_expenses",
+        verbose_name="Владелец",
+    )
+
+    def can_manage(self, user):
+        return user.is_authenticated and (
+            self.owner_id == user.pk or (self.owner_id is None and user.is_staff)
+        )
 
     def cancel(self):
         return bool(
