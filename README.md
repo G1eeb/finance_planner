@@ -437,6 +437,15 @@ flake8 . --extend-exclude=venv     # проверка стиля
 - тесты для страниц доходов и бюджетов;
 - CI/CD.
 
+
+python manage.py shell
+
+from django.db.models import F, Sum, Count
+from incomes.models import Income
+qs = Income.objects.values(category_name=F("category__name")).annotate(total=Sum("amount"), count=Count("id"))
+print(qs.query)
+print(list(qs[:2]))
+
 ## 19. ПР11. Формы Django для расходов
 
 Цель работы — реализовать серверную обработку GET- и POST-форм, валидацию
