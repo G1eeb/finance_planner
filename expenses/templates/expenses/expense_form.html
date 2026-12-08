@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{% if expense %}Редактировать расход{% else %}Новый расход{% endif %}{% endblock %}
+{% block content %}
+<h1>{% if expense %}Редактировать расход{% else %}Новый расход{% endif %}</h1>
+<form method="post" enctype="multipart/form-data" class="col-lg-7">
+    {% csrf_token %}
+    {% include "includes/form_fields.html" %}
+    <button class="btn btn-success" type="submit">Сохранить</button>
+    {% if expense %}
+        <a class="btn btn-outline-secondary" href="{% url 'expenses:detail' expense.pk %}">Назад</a>
+    {% else %}
+        <a class="btn btn-outline-secondary" href="{% url 'expenses:list' %}">Назад</a>
+    {% endif %}
+</form>
+{% endblock %}

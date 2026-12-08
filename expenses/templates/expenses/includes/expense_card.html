@@ -1,5 +1,6 @@
 <article class="card expense-card mb-3">
     <div class="card-body">
+        <p class="card-text">{{ expense.get_status_display }}</p>
         <h2 class="card-title">
             {{ expense.amount|floatformat:2 }} руб.
         </h2>
