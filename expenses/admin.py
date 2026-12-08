@@ -9,9 +9,9 @@ from .models import Expense
 class ExpenseAdmin(admin.ModelAdmin):
     """Админ-класс для модели Expense."""
 
-    list_display = ("id", "amount", "category", "date")
+    list_display = ("id", "amount", "category", "date", "status")
     list_display_links = ("id", "amount")
-    list_filter = ("category", "date")
+    list_filter = ("category", "date", "status")
     search_fields = ("category__name",)
     ordering = ("-date",)
     date_hierarchy = "date"
