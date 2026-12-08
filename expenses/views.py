@@ -1,23 +1,44 @@
 """Представления для просмотра и учёта расходов."""
 
 from django.contrib import messages
-from django.core.paginator import Paginator
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import PermissionDenied
 from django.db.models import Count, F, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
-from django.views.decorators.http import require_http_methods, require_POST
+from django.urls import reverse
+from django.views.decorators.http import require_POST
+from django.views.generic import CreateView, DetailView, ListView, UpdateView
 
 from categories.models import Category
+from finance_planner_django.mixins import DataMixin
 from .forms import ExpenseDateForm, ExpenseFilterForm, ExpenseForm
 from .models import Expense
 
 
-def expenses(request):
-    params = request.GET.copy()
-    params.pop("page", None)
-    form = ExpenseFilterForm(params or None, initial={"status": Expense.Status.ACTIVE})
-    qs = Expense.objects.select_related("category")
-    if form.is_bound and form.is_valid():
-        data = form.cleaned_data
+class ExpenseListView(DataMixin, ListView):
+    model = Expense
+    template_name = "expenses/expense_list.html"
+    context_object_name = "expenses"
+    title_page = "Расходы"
+    allow_empty = True
+    ordering = ("-date", "pk")
+    sort_fields = {"category": "category__name", "-category": "-category__name"}
+    extra_context = {"page_description": "Поиск и статистика по расходам."}
+
+    def get_queryset(self):
+        params = self.request.GET.copy()
+        params.pop(self.page_kwarg, None)
+        self.filter_form = ExpenseFilterForm(
+            params or None, initial={"status": Expense.Status.ACTIVE},
+        )
+        qs = super().get_queryset().select_related("category")
+        if not self.filter_form.is_bound:
+            return qs.active()
+        if not self.filter_form.is_valid():
+            return qs.none()
+
+        data = self.filter_form.cleaned_data
         status = data["status"] or Expense.Status.ACTIVE
         if status != "all":
             qs = qs.filter(status=status)
@@ -25,38 +46,38 @@ def expenses(request):
             qs = qs.filter(category__name__icontains=data["q"])
         if data["search_q"]:
             qs = qs.filter(Q(category__name__icontains=data["search_q"]) | Q(amount__gte=50000))
-        if data["category"] is not None:
-            qs = qs.filter(category=data["category"])
         if data["exclude_category"] is not None:
             qs = qs.exclude(category=data["exclude_category"])
-        if data["amount_min"] is not None:
-            qs = qs.filter(amount__gte=data["amount_min"])
-        if data["amount_max"] is not None:
-            qs = qs.filter(amount__lte=data["amount_max"])
-        sort = data["sort"] or "-date"
-        category_sort = {"category": "category__name", "-category": "-category__name"}
-        qs = qs.order_by(category_sort.get(sort, sort), "pk")
-    elif form.is_bound:
-        qs = qs.none()
-    else:
-        qs = qs.active().order_by("-date", "pk")
+        filters = {
+            "category": data["category"],
+            "amount__gte": data["amount_min"],
+            "amount__lte": data["amount_max"],
+            "date__gte": data["date_from"],
+            "date__lte": data["date_to"],
+        }
+        qs = qs.filter(**{key: value for key, value in filters.items() if value is not None})
+        sort = data["sort"] or self.ordering[0]
+        return qs.order_by(self.sort_fields.get(sort, sort), "pk")
 
-    totals = qs.aggregate(total=Sum("amount"), count=Count("pk"))
-    page = Paginator(qs, 5).get_page(request.GET.get("page"))
-    query = params.urlencode()
-    return render(request, "expenses/expense_list.html", {
-        "form": form,
-        "expenses": page,
-        "page_obj": page,
-        "page_url_prefix": f"?{query}&" if query else "?",
-        "total_sum": totals["total"] or 0,
-        "total_count": totals["count"],
-    })
+    def get_context_data(self, **kwargs):
+        totals = self.object_list.aggregate(total=Sum("amount"), count=Count("pk"))
+        return super().get_context_data(
+            **kwargs, form=self.filter_form, total_count=totals["count"],
+            total_sum=totals["total"] or 0,
+        )
 
 
-def expense_detail(request, expense_id):
-    expense = get_object_or_404(Expense.objects.select_related("category"), pk=expense_id)
-    return render(request, "expenses/expense_detail.html", {"expense": expense})
+class ExpenseDetailView(DataMixin, DetailView):
+    queryset = Expense.objects.select_related("category", "owner")
+    template_name = "expenses/expense_detail.html"
+    context_object_name = "expense"
+    pk_url_kwarg = "expense_id"
+
+    def get_context_data(self, **kwargs):
+        return super().get_context_data(**kwargs, **self.get_mixin_context(
+            title=f"Расход №{self.object.pk}",
+            can_manage=self.object.can_manage(self.request.user),
+        ))
 
 
 def expense_filter(request):
@@ -85,39 +106,64 @@ def expense_statistics(request):
     })
 
 
-@require_http_methods(["GET", "POST"])
-def expense_create(request):
-    return expense_form(request)
+class ExpenseFormMixin:
+    model = Expense
+    form_class = ExpenseForm
+    template_name = "expenses/expense_form.html"
+    http_method_names = ["get", "post", "head", "options"]
+
+    def get_success_url(self):
+        return reverse("expenses:detail", kwargs={"expense_id": self.object.pk})
+
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        messages.success(self.request, "Расход сохранён.")
+        return response
 
 
-@require_http_methods(["GET", "POST"])
-def expense_edit(request, expense_id):
-    expense = get_object_or_404(Expense, pk=expense_id)
-    if expense.status != Expense.Status.ACTIVE:
-        messages.info(request, "Отменённый расход нельзя редактировать.")
-        return redirect("expenses:detail", expense_id=expense.pk)
-    return expense_form(request, expense)
+class ExpenseCreateView(DataMixin, LoginRequiredMixin, ExpenseFormMixin, CreateView):
+    title_page = "Новый расход"
+
+    def form_valid(self, form):
+        form.instance.owner = self.request.user
+        return super().form_valid(form)
 
 
-def expense_form(request, expense=None):
-    if request.method == "POST":
-        form = ExpenseForm(request.POST, request.FILES, instance=expense)
-        if form.is_valid():
-            if expense is None:
-                saved = form.save()
-            else:
-                saved = form.save(commit=False)
-                saved.save(update_fields=form.Meta.fields)
-            messages.success(request, "Расход сохранён.")
-            return redirect("expenses:detail", expense_id=saved.pk)
-    else:
-        form = ExpenseForm(instance=expense)
-    return render(request, "expenses/expense_form.html", {"form": form, "expense": expense})
+class ExpenseUpdateView(DataMixin, LoginRequiredMixin, ExpenseFormMixin, UpdateView):
+    title_page = "Редактировать расход"
+    pk_url_kwarg = "expense_id"
+
+    def get(self, request, *args, **kwargs):
+        return self.handle_form(request, super().get, *args, **kwargs)
+
+    def post(self, request, *args, **kwargs):
+        return self.handle_form(request, super().post, *args, **kwargs)
+
+    def handle_form(self, request, handler, *args, **kwargs):
+        self.object = super().get_object()
+        if not self.object.can_manage(request.user):
+            raise PermissionDenied
+        if self.object.status != Expense.Status.ACTIVE:
+            messages.info(request, "Отменённый расход нельзя редактировать.")
+            return redirect(self.get_success_url())
+        return handler(request, *args, **kwargs)
+
+    def get_object(self, queryset=None):
+        return self.object
+
+    def form_valid(self, form):
+        self.object = form.save(commit=False)
+        self.object.save(update_fields=form.Meta.fields)
+        messages.success(self.request, "Расход сохранён.")
+        return redirect(self.get_success_url())
 
 
 @require_POST
+@login_required
 def expense_cancel(request, expense_id):
     expense = get_object_or_404(Expense, pk=expense_id)
+    if not expense.can_manage(request.user):
+        raise PermissionDenied
     if expense.cancel():
         messages.success(request, "Расход отменён.")
     return redirect("expenses:detail", expense_id=expense.pk)

@@ -38,6 +38,8 @@ class ExpenseFilterForm(StyledFields, forms.Form):
     exclude_category = forms.ModelChoiceField(
         label="Исключить категорию", queryset=Category.objects.all(), required=False,
     )
+    date_from = forms.DateField(label="Дата с", required=False, widget=DATE_WIDGET)
+    date_to = forms.DateField(label="Дата по", required=False, widget=DATE_WIDGET)
     amount_min = forms.DecimalField(
         label="Сумма от", required=False, max_digits=12, decimal_places=2, widget=NUMBER_WIDGET,
     )
@@ -55,6 +57,9 @@ class ExpenseFilterForm(StyledFields, forms.Form):
         minimum, maximum = data.get("amount_min"), data.get("amount_max")
         if minimum is not None and maximum is not None and minimum > maximum:
             raise forms.ValidationError("Минимальная сумма больше максимальной.")
+        start, end = data.get("date_from"), data.get("date_to")
+        if start is not None and end is not None and start > end:
+            raise forms.ValidationError("Дата начала периода позже даты окончания.")
         return data
 
 

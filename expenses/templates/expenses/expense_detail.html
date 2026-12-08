@@ -1,19 +1,12 @@
 {% extends "base.html" %}
 
-{% block title %}
-{% if expense %}
-{{ expense.category.name }} — Finance Planner
-{% else %}
-Расход не найден — Finance Planner
-{% endif %}
-{% endblock %}
-
 {% block content %}
 {% if expense %}
 <div class="card">
     <div class="card-body">
-        <h1 class="card-title">Расход №{{ expense.id }}</h1>
+        <h1 class="card-title">{{ title }}</h1>
         <p>Статус: {{ expense.get_status_display }}</p>
+        <p>Владелец: {{ expense.owner|default_if_none:"Не назначен" }}</p>
         <p class="card-text">
             <strong>Сумма:</strong>
             {{ expense.amount|floatformat:2 }} руб.
@@ -37,7 +30,7 @@
 {% else %}
     <p class="mt-3">Изображение чека не загружено.</p>
 {% endif %}
-{% if expense.status == "active" %}
+{% if can_manage and expense.status == "active" %}
     <a class="btn btn-primary" href="{% url 'expenses:edit' expense.pk %}">Редактировать</a>
     <form method="post" action="{% url 'expenses:cancel' expense.pk %}" class="d-inline">
         {% csrf_token %}

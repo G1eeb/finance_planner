@@ -1,18 +1,10 @@
 {% extends "base.html" %}
 
-{% block title %}
-{% if budget %}
-{{ budget.month }} — Finance Planner
-{% else %}
-Бюджет не найден — Finance Planner
-{% endif %}
-{% endblock %}
-
 {% block content %}
 {% if budget %}
 <div class="card mb-3">
     <div class="card-body">
-        <h1 class="card-title">Бюджет на {{ budget.month }}</h1>
+        <h1 class="card-title">{{ title }}</h1>
         <p class="card-text">
             <strong>Бюджет:</strong>
             {{ budget.monthly_budget|floatformat:2 }} руб.

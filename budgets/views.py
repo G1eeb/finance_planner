@@ -1,8 +1,12 @@
 """View-функции приложения budgets (Django ORM)."""
 
-from django.shortcuts import get_object_or_404, render
+from decimal import Decimal, InvalidOperation
+
+from django.shortcuts import render
+from django.views.generic import DetailView
 
 from budgets.models import Budget
+from finance_planner_django.mixins import DataMixin
 
 
 def budgets(request):
@@ -15,40 +19,30 @@ def budgets(request):
     )
 
 
-def budget_detail(request, budget_id):
-    """Бюджет с калькулятором (?planned=X) через ORM."""
-    budget = get_object_or_404(Budget, pk=budget_id)
+class BudgetDetailView(DataMixin, DetailView):
+    model = Budget
+    template_name = "budgets/budget_detail.html"
+    context_object_name = "budget"
+    pk_url_kwarg = "budget_id"
 
-    planned_raw = request.GET.get("planned")
-    context = {
-        "budget": budget,
-        "remaining": budget.remaining,
-        "error": None,
-        "can_afford": None,
-        "remaining_after": None,
-        "overspend": None,
-    }
-
-    if planned_raw:
+    def get_context_data(self, **kwargs):
+        budget = self.object
+        context = super().get_context_data(
+            **kwargs, **self.get_mixin_context(title=f"Бюджет на {budget.month}"),
+            remaining=budget.remaining, can_afford=None,
+        )
+        planned_raw = self.request.GET.get("planned")
+        if not planned_raw:
+            return context
         try:
-            planned = float(planned_raw)
-            if budget.can_afford(planned):
-                context["can_afford"] = True
-                context["remaining_after"] = (
-                    budget.remaining - planned
-                )
+            planned = Decimal(planned_raw)
+            if not planned.is_finite() or planned < 0:
+                raise InvalidOperation
+            context["can_afford"] = budget.can_afford(planned)
+            if context["can_afford"]:
+                context["remaining_after"] = budget.remaining - planned
             else:
-                context["can_afford"] = False
-                context["overspend"] = (
-                    planned - budget.remaining
-                )
-        except ValueError:
-            context["error"] = (
-                "Некорректное значение планируемой траты."
-            )
-
-    return render(
-        request,
-        "budgets/budget_detail.html",
-        context,
-    )
+                context["overspend"] = planned - budget.remaining
+        except InvalidOperation:
+            context["error"] = "Некорректное значение планируемой траты."
+        return context

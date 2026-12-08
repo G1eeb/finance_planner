@@ -5,5 +5,5 @@ app_name = "budgets"
 
 urlpatterns = [
     path("", views.budgets, name="list"),
-    path("<int:budget_id>/", views.budget_detail, name="detail"),
+    path("<int:budget_id>/", views.BudgetDetailView.as_view(), name="detail"),
 ]
