@@ -18,18 +18,25 @@ class ExpenseFormTests(TestCase):
     def setUpTestData(cls):
         cls.category = Category.objects.create(name="Транспорт")
         cls.date = timezone.localdate()
+        cls.user = get_user_model().objects.create_user("owner", password="test-password")
 
     def setUp(self):
+        self.client.force_login(self.user)
         self.data = {"category": self.category.pk, "date": self.date, "amount": "125.50"}
         self.create = reverse("expenses:create")
 
     def test_create_and_update(self):
-        self.assertContains(self.client.get(self.create), "multipart/form-data")
-        response = self.client.post(self.create, self.data)
+        create = self.client.get(self.create)
+        self.assertContains(create, "multipart/form-data")
+        self.assertContains(create, "<title>Новый расход — Finance Planner</title>")
+        response = self.client.post(self.create, {**self.data, "owner": 999})
         expense = Expense.objects.get()
+        self.assertEqual(expense.owner, self.user)
         self.assertRedirects(response, reverse("expenses:detail", args=[expense.pk]))
         edit = reverse("expenses:edit", args=[expense.pk])
-        self.assertEqual(self.client.get(edit).context["form"].instance, expense)
+        edit_page = self.client.get(edit)
+        self.assertEqual(edit_page.context["form"].instance, expense)
+        self.assertContains(edit_page, "<title>Редактировать расход — Finance Planner</title>")
         self.assertEqual(self.client.post(edit, self.data).status_code, 302)
         self.assertEqual(self.client.post(edit, {**self.data, "amount": 200}).status_code, 302)
         expense.refresh_from_db()
@@ -65,6 +72,7 @@ class ExpenseFormTests(TestCase):
         cancel = reverse("expenses:cancel", args=[expense.pk])
         detail = reverse("expenses:detail", args=[expense.pk])
         client = Client(enforce_csrf_checks=True)
+        client.force_login(self.user)
         self.assertEqual(client.get(cancel).status_code, 405)
         self.assertEqual(client.post(cancel).status_code, 403)
         self.assertEqual(client.post(self.create, self.data).status_code, 403)
@@ -87,12 +95,20 @@ class ExpenseFormTests(TestCase):
         other = Expense.objects.create(**self.expense_values(100))
         other.cancel()
         url = reverse("expenses:list")
-        params = {"category": self.category.pk, "amount_min": "11", "sort": "amount"}
+        params = {
+            "category": self.category.pk, "amount_min": "11", "sort": "amount",
+            "date_from": self.date.isoformat(),
+        }
         page = self.client.get(url, params)
         self.assertEqual(page.context["total_count"], 6)
         self.assertContains(page, "amount_min=11")
+        self.assertContains(page, f"date_from={self.date.isoformat()}")
+        self.assertContains(page, "<title>Расходы — Finance Planner</title>")
         second = self.client.get(url, {**params, "page": 2})
         self.assertEqual([expense.amount for expense in second.context["expenses"]], [16])
+        self.assertEqual(self.client.get(url, {**params, "page": 3}).status_code, 404)
+        self.assertEqual(self.client.get(url, {"page": "invalid"}).status_code, 404)
+        self.assertContains(self.client.get(url, {"amount_min": 1000}), "Расходов не найдено.")
         self.assertEqual(self.client.get(url, {"status": "cancelled"}).context["total_count"], 1)
         self.assertContains(self.client.get(url, {"amount_min": 2, "amount_max": 1}),
                             "Минимальная сумма больше максимальной.")
@@ -129,7 +145,36 @@ class ExpenseFormTests(TestCase):
                                 expense.receipt.url)
 
     def expense_values(self, amount):
-        return {"category": self.category, "date": self.date, "amount": amount}
+        return {"category": self.category, "date": self.date, "amount": amount, "owner": self.user}
+
+    def test_login_and_owner_permissions(self):
+        expense = Expense.objects.create(**self.expense_values(50))
+        edit = reverse("expenses:edit", args=[expense.pk])
+        cancel = reverse("expenses:cancel", args=[expense.pk])
+        detail = reverse("expenses:detail", args=[expense.pk])
+        client = Client()
+        login = reverse("login")
+        self.assertRedirects(client.get(self.create), f"{login}?next={self.create}")
+        self.assertContains(
+            client.get(detail), f"<title>Расход №{expense.pk} — Finance Planner</title>"
+        )
+        self.assertRedirects(client.post(login, {
+            "username": "owner", "password": "test-password", "next": edit,
+        }), edit)
+        self.assertEqual(client.get(edit).status_code, 200)
+        client.force_login(get_user_model().objects.create_user("other"))
+        self.assertEqual(client.get(edit).status_code, 403)
+        self.assertEqual(client.post(edit, self.data).status_code, 403)
+        self.assertEqual(client.post(cancel).status_code, 403)
+        expense.refresh_from_db()
+        self.assertEqual(expense.status, Expense.Status.ACTIVE)
+
+    def test_legacy_expense_management(self):
+        expense = Expense.objects.create(**{**self.expense_values(50), "owner": None})
+        edit = reverse("expenses:edit", args=[expense.pk])
+        self.assertEqual(self.client.get(edit).status_code, 403)
+        self.client.force_login(get_user_model().objects.create_user("staff", is_staff=True))
+        self.assertEqual(self.client.get(edit).status_code, 200)
 
     @staticmethod
     def image(name):
