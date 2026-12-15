@@ -18,12 +18,15 @@
         <div class="d-flex flex-wrap align-items-center gap-2 ms-lg-auto">
             {% if user.is_authenticated %}
                 <span class="text-light text-break">Аккаунт: {{ user.get_username }}</span>
+                <a class="btn btn-outline-light btn-sm" href="{% url 'users:profile' %}">Мой профиль</a>
+                {% if is_expense_manager %}<span class="badge bg-secondary">Менеджер</span>{% endif %}
                 <form method="post" action="{% url 'logout' %}" class="m-0">
                     {% csrf_token %}
                     <button type="submit" class="btn btn-outline-light btn-sm">Выйти</button>
                 </form>
             {% else %}
                 <a class="btn btn-outline-light btn-sm" href="{% url 'login' %}">Войти</a>
+                <a class="btn btn-outline-light btn-sm" href="{% url 'users:register' %}">Регистрация</a>
             {% endif %}
         </div>
     </div>

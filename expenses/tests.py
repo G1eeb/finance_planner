@@ -155,6 +155,8 @@ class ExpenseFormTests(TestCase):
         client = Client()
         login = reverse("login")
         self.assertRedirects(client.get(self.create), f"{login}?next={self.create}")
+        self.assertRedirects(client.get(detail), f"{login}?next={detail}")
+        client.force_login(self.user)
         self.assertContains(
             client.get(detail), f"<title>Расход №{expense.pk} — Finance Planner</title>"
         )
@@ -163,17 +165,21 @@ class ExpenseFormTests(TestCase):
         }), edit)
         self.assertEqual(client.get(edit).status_code, 200)
         client.force_login(get_user_model().objects.create_user("other"))
-        self.assertEqual(client.get(edit).status_code, 403)
-        self.assertEqual(client.post(edit, self.data).status_code, 403)
-        self.assertEqual(client.post(cancel).status_code, 403)
+        self.assertEqual(client.get(detail).status_code, 404)
+        self.assertEqual(client.get(edit).status_code, 404)
+        self.assertEqual(client.post(edit, self.data).status_code, 404)
+        self.assertEqual(client.post(cancel).status_code, 404)
+        self.assertEqual(client.get(reverse("expenses:list")).context["total_count"], 0)
+        self.assertEqual(client.post(self.create, {**self.data, "amount": 50}).status_code, 302)
         expense.refresh_from_db()
         self.assertEqual(expense.status, Expense.Status.ACTIVE)
 
     def test_legacy_expense_management(self):
         expense = Expense.objects.create(**{**self.expense_values(50), "owner": None})
         edit = reverse("expenses:edit", args=[expense.pk])
-        self.assertEqual(self.client.get(edit).status_code, 403)
-        self.client.force_login(get_user_model().objects.create_user("staff", is_staff=True))
+        self.assertEqual(self.client.get(edit).status_code, 404)
+        from django.contrib.auth.models import Group
+        self.user.groups.add(Group.objects.get(name="Менеджеры расходов"))
         self.assertEqual(self.client.get(edit).status_code, 200)
 
     @staticmethod

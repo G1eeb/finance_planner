@@ -30,8 +30,10 @@
 {% else %}
     <p class="mt-3">Изображение чека не загружено.</p>
 {% endif %}
-{% if can_manage and expense.status == "active" %}
+{% if can_edit and expense.status == "active" %}
     <a class="btn btn-primary" href="{% url 'expenses:edit' expense.pk %}">Редактировать</a>
+{% endif %}
+{% if can_cancel and expense.status == "active" %}
     <form method="post" action="{% url 'expenses:cancel' expense.pk %}" class="d-inline">
         {% csrf_token %}
         <button type="submit" class="btn btn-outline-danger">Отменить расход</button>

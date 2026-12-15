@@ -76,6 +76,10 @@ class ExpenseDateForm(StyledFields, forms.Form):
 
 
 class ExpenseForm(StyledFields, forms.ModelForm):
+    def __init__(self, *args, owner, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.owner = owner
+
     class Meta:
         model = Expense
         fields = ("amount", "category", "date", "note", "receipt")
@@ -114,7 +118,9 @@ class ExpenseForm(StyledFields, forms.ModelForm):
         data = super().clean()
         fields = ("amount", "category", "date")
         if all(field in data for field in fields):
-            matches = Expense.objects.active().filter(**{field: data[field] for field in fields})
+            matches = Expense.objects.active().filter(
+                owner=self.owner, **{field: data[field] for field in fields},
+            )
             if matches.exclude(pk=self.instance.pk).exists():
                 raise forms.ValidationError(
                     "Активный расход с такой категорией, датой и суммой уже есть."

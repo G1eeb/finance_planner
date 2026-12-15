@@ -3,8 +3,8 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.core.exceptions import PermissionDenied
 from django.db.models import Count, F, Q, Sum
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
@@ -16,7 +16,7 @@ from .forms import ExpenseDateForm, ExpenseFilterForm, ExpenseForm
 from .models import Expense
 
 
-class ExpenseListView(DataMixin, ListView):
+class ExpenseListView(DataMixin, LoginRequiredMixin, ListView):
     model = Expense
     template_name = "expenses/expense_list.html"
     context_object_name = "expenses"
@@ -32,7 +32,7 @@ class ExpenseListView(DataMixin, ListView):
         self.filter_form = ExpenseFilterForm(
             params or None, initial={"status": Expense.Status.ACTIVE},
         )
-        qs = super().get_queryset().select_related("category")
+        qs = super().get_queryset().accessible_to(self.request.user).select_related("category")
         if not self.filter_form.is_bound:
             return qs.active()
         if not self.filter_form.is_valid():
@@ -67,38 +67,46 @@ class ExpenseListView(DataMixin, ListView):
         )
 
 
-class ExpenseDetailView(DataMixin, DetailView):
+class ExpenseDetailView(DataMixin, LoginRequiredMixin, DetailView):
     queryset = Expense.objects.select_related("category", "owner")
     template_name = "expenses/expense_detail.html"
     context_object_name = "expense"
     pk_url_kwarg = "expense_id"
 
+    def get_queryset(self):
+        return super().get_queryset().accessible_to(self.request.user)
+
     def get_context_data(self, **kwargs):
+        user = self.request.user
+        own = self.object.owner_id == user.pk
         return super().get_context_data(**kwargs, **self.get_mixin_context(
             title=f"Расход №{self.object.pk}",
-            can_manage=self.object.can_manage(self.request.user),
+            can_edit=own or user.has_perm("expenses.change_expense"),
+            can_cancel=own or user.has_perm("expenses.cancel_expense"),
         ))
 
 
+@login_required
 def expense_filter(request):
     form = ExpenseDateForm(request.GET or None)
     results = None
     if form.is_bound and form.is_valid():
-        results = Expense.objects.active().select_related("category").filter(
+        results = Expense.objects.active().accessible_to(request.user).filter(
             date__range=(form.cleaned_data["date_from"], form.cleaned_data["date_to"]),
-        ).order_by("-date", "pk")
+        ).select_related("category").order_by("-date", "pk")
     return render(request, "expenses/expense_filter.html", {"form": form, "expenses": results})
 
 
 def expense_statistics(request):
+    expenses = Expense.objects.active().accessible_to(request.user)
     stats = (
-        Expense.objects.active()
+        expenses
         .values(category_name=F("category__name"))
         .annotate(total=Sum("amount"), count=Count("id"))
         .order_by("-total")
     )
     categories_without = Category.objects.exclude(
-        expenses__status=Expense.Status.ACTIVE,
+        expenses__in=expenses,
     ).order_by("name")
     return render(request, "expenses/expense_statistics.html", {
         "stats": stats,
@@ -111,6 +119,11 @@ class ExpenseFormMixin:
     form_class = ExpenseForm
     template_name = "expenses/expense_form.html"
     http_method_names = ["get", "post", "head", "options"]
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["owner"] = self.object.owner if self.object else self.request.user
+        return kwargs
 
     def get_success_url(self):
         return reverse("expenses:detail", kwargs={"expense_id": self.object.pk})
@@ -141,12 +154,13 @@ class ExpenseUpdateView(DataMixin, LoginRequiredMixin, ExpenseFormMixin, UpdateV
 
     def handle_form(self, request, handler, *args, **kwargs):
         self.object = super().get_object()
-        if not self.object.can_manage(request.user):
-            raise PermissionDenied
         if self.object.status != Expense.Status.ACTIVE:
             messages.info(request, "Отменённый расход нельзя редактировать.")
             return redirect(self.get_success_url())
         return handler(request, *args, **kwargs)
+
+    def get_queryset(self):
+        return super().get_queryset().accessible_to(self.request.user, "change_expense")
 
     def get_object(self, queryset=None):
         return self.object
@@ -161,9 +175,25 @@ class ExpenseUpdateView(DataMixin, LoginRequiredMixin, ExpenseFormMixin, UpdateV
 @require_POST
 @login_required
 def expense_cancel(request, expense_id):
-    expense = get_object_or_404(Expense, pk=expense_id)
-    if not expense.can_manage(request.user):
-        raise PermissionDenied
+    queryset = Expense.objects.accessible_to(request.user, "cancel_expense")
+    expense = get_object_or_404(queryset, pk=expense_id)
     if expense.cancel():
         messages.success(request, "Расход отменён.")
-    return redirect("expenses:detail", expense_id=expense.pk)
+    if Expense.objects.accessible_to(request.user).filter(pk=expense.pk).exists():
+        return redirect("expenses:detail", expense_id=expense.pk)
+    return redirect("expenses:list")
+
+
+@login_required
+def expense_receipt(request, filename):
+    receipts = Expense.objects.accessible_to(request.user)
+    receipts = receipts | Expense.objects.accessible_to(request.user, "change_expense")
+    expense = receipts.filter(receipt=f"expenses/receipts/{filename}").first()
+    if expense is None:
+        raise Http404
+    try:
+        return FileResponse(
+            expense.receipt.open("rb"), headers={"Cache-Control": "private, no-store"},
+        )
+    except FileNotFoundError as error:
+        raise Http404 from error

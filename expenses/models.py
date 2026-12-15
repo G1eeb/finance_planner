@@ -10,6 +10,13 @@ class ExpenseQuerySet(models.QuerySet):
     def active(self):
         return self.filter(status=Expense.Status.ACTIVE)
 
+    def accessible_to(self, user, permission="view_expense"):
+        if not user.is_authenticated:
+            return self.none()
+        if user.has_perm(f"expenses.{permission}"):
+            return self
+        return self.filter(owner=user)
+
 
 class Expense(models.Model):
     """Расход — списание денежных средств."""
@@ -45,11 +52,6 @@ class Expense(models.Model):
         verbose_name="Владелец",
     )
 
-    def can_manage(self, user):
-        return user.is_authenticated and (
-            self.owner_id == user.pk or (self.owner_id is None and user.is_staff)
-        )
-
     def cancel(self):
         return bool(
             type(self).objects.active().filter(pk=self.pk).update(status=self.Status.CANCELLED)
@@ -59,6 +61,7 @@ class Expense(models.Model):
         ordering = ["-date"]
         verbose_name = "Расход"
         verbose_name_plural = "Расходы"
+        permissions = [("cancel_expense", "Может отменять любые расходы")]
 
     def __str__(self):
         return f"{self.amount} — {self.category}"

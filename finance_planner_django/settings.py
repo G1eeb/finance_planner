@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     "incomes",
     "expenses",
     "budgets",
+    "users",
     "debug_toolbar",
 ]
 
@@ -67,6 +68,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'users.context_processors.navigation_context',
             ],
         },
     },
@@ -107,6 +109,12 @@ AUTH_PASSWORD_VALIDATORS = [
 
 # Internationalization
 # https://docs.djangoproject.com/en/5.2/topics/i18n/
+
+AUTH_USER_MODEL = "users.User"
+EMAIL_BACKEND = "django.core.mail.backends.filebased.EmailBackend"
+EMAIL_FILE_PATH = BASE_DIR / "sent_emails"
+DEFAULT_FROM_EMAIL = "Finance Planner <noreply@localhost>"
+CSRF_FAILURE_VIEW = "homepage.views.csrf_failure"
 
 LANGUAGE_CODE = "ru-RU"
 
